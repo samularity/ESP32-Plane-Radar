@@ -371,27 +371,44 @@ void noseTip(int cx, int cy, float heading_deg, int* tip_x, int* tip_y) {
   *tip_y = cy - static_cast<int>(lroundf(cosf(rad) * radar::kAircraftNoseLenPx));
 }
 
-void drawHeadingTriangle(int cx, int cy, float heading_deg, uint16_t color) {
+/**
+ * Small airplane silhouette pointing along heading_deg: fuselage, swept wings
+ * and a tailplane. Shapes are laid out in icon space (x = right wing,
+ * y = toward the nose) and rotated onto the screen.
+ */
+void drawAircraftSymbol(int cx, int cy, float heading_deg, uint16_t color) {
   constexpr float kDegToRad = 0.01745329252f;
   const float rad = heading_deg * kDegToRad;
   const float sin_h = sinf(rad);
   const float cos_h = cosf(rad);
 
-  int tip_x = 0;
-  int tip_y = 0;
-  noseTip(cx, cy, heading_deg, &tip_x, &tip_y);
+  // Icon (x right, y forward) -> screen; forward is (sin, -cos) at heading 0 = N.
+  auto sx = [&](float x, float y) {
+    return cx + static_cast<int>(lroundf(x * cos_h + y * sin_h));
+  };
+  auto sy = [&](float x, float y) {
+    return bandY(cy + static_cast<int>(lroundf(x * sin_h - y * cos_h)));
+  };
+  auto tri = [&](float x0, float y0, float x1, float y1, float x2, float y2) {
+    s_draw->fillTriangle(sx(x0, y0), sy(x0, y0), sx(x1, y1), sy(x1, y1),
+                         sx(x2, y2), sy(x2, y2), color);
+  };
 
-  const int base_x =
-      cx - static_cast<int>(lroundf(sin_h * static_cast<float>(radar::kAircraftTailLenPx)));
-  const int base_y =
-      cy + static_cast<int>(lroundf(cos_h * static_cast<float>(radar::kAircraftTailLenPx)));
+  const float nose = static_cast<float>(radar::kAircraftNoseLenPx);
+  const float tail = -static_cast<float>(radar::kAircraftTailLenPx);
+  const float wing = radar::kAircraftWingHalfSpanPx;
+  const float tailplane = radar::kAircraftTailplaneHalfSpanPx;
 
-  const int wing_x = static_cast<int>(lroundf(cos_h * radar::kAircraftTailHalfPx));
-  const int wing_y = static_cast<int>(lroundf(sin_h * radar::kAircraftTailHalfPx));
-
-  s_draw->fillTriangle(tip_x, bandY(tip_y), base_x + wing_x,
-                       bandY(base_y + wing_y), base_x - wing_x,
-                       bandY(base_y - wing_y), color);
+  for (const float side : {-1.0f, 1.0f}) {
+    // Swept wing: root from y=+2.5 to y=-1, tip trailing back to y=-3.5.
+    tri(0.0f, 2.5f, side * wing, -2.0f, side * wing, -3.5f);
+    tri(0.0f, 2.5f, side * wing, -3.5f, 0.0f, -1.0f);
+    // Tailplane.
+    tri(0.0f, tail + 3.0f, side * tailplane, tail - 0.5f, 0.0f, tail + 0.5f);
+  }
+  // Fuselage last, anti-aliased, over the wing roots.
+  s_draw->drawWideLine(sx(0.0f, nose), sy(0.0f, nose), sx(0.0f, tail),
+                       sy(0.0f, tail), 1.2f, color);
 }
 
 void drawSpeedVector(int cx, int cy, float heading_deg, float track_deg,
@@ -426,6 +443,22 @@ void applyTagStyle() {
   }
 }
 
+/** Altitude line of a tag: "GND", "1234 ft" or "376 m"; empty if unknown. */
+void formatAltitude(const services::adsb::Aircraft& plane, char* out,
+                    size_t out_len) {
+  out[0] = '\0';
+  if (plane.alt_kind == services::adsb::kAltGround) {
+    snprintf(out, out_len, "GND");
+  } else if (plane.alt_kind == services::adsb::kAltFeet) {
+    if (radar::altitudeMeters()) {
+      snprintf(out, out_len, "%ld m",
+               static_cast<long>(lroundf(plane.alt_ft * 0.3048f)));
+    } else {
+      snprintf(out, out_len, "%ld ft", static_cast<long>(plane.alt_ft));
+    }
+  }
+}
+
 int measureTagBlockWidth(const services::adsb::Aircraft& plane) {
   applyTagStyle();
   int max_w = 0;
@@ -441,8 +474,10 @@ int measureTagBlockWidth(const services::adsb::Aircraft& plane) {
       max_w = w;
     }
   }
-  if (plane.alt[0] != '\0') {
-    const int w = s_draw->textWidth(plane.alt);
+  char alt[16];
+  formatAltitude(plane, alt, sizeof(alt));
+  if (alt[0] != '\0') {
+    const int w = s_draw->textWidth(alt);
     if (w > max_w) {
       max_w = w;
     }
@@ -459,8 +494,7 @@ void drawAircraftTag(int x, int y, const services::adsb::Aircraft& plane) {
   const int block_h = line_h * 3;
   int ly = y - block_h / 2;
 
-  const int symbol_half =
-      radar::kAircraftNoseLenPx + radar::kAircraftTailHalfPx;
+  const int symbol_half = radar::kAircraftSymbolExtentPx;
   // West (left): tag toward center on the right; east (right): tag on the left.
   const bool tag_on_right = x < radar::kCenterX;
   int anchor_x = 0;
@@ -487,9 +521,11 @@ void drawAircraftTag(int x, int y, const services::adsb::Aircraft& plane) {
   }
   ly += line_h;
 
-  if (plane.alt[0] != '\0') {
+  char alt[16];
+  formatAltitude(plane, alt, sizeof(alt));
+  if (alt[0] != '\0') {
     s_draw->setTextColor(radar::kColorTagAltitude, radar::kColorBackground);
-    s_draw->drawString(plane.alt, anchor_x, bandY(ly));
+    s_draw->drawString(alt, anchor_x, bandY(ly));
   }
 }
 
@@ -597,7 +633,7 @@ void drawAircraft() {
     const int y = items[d].y;
     drawSpeedVector(x, y, planes[i].nose_deg, planes[i].track_deg,
                     planes[i].gs_knots, radar::kColorTrackVector);
-    drawHeadingTriangle(x, y, planes[i].nose_deg, radar::kColorAircraft);
+    drawAircraftSymbol(x, y, planes[i].nose_deg, radar::kColorAircraft);
   }
   for (size_t d = 0; d < draw_count; ++d) {
     const size_t i = items[d].index;

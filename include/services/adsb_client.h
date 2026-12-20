@@ -17,7 +17,16 @@ struct Aircraft {
   uint32_t pos_age_ms;
   char callsign[9];
   char type[5];
-  char alt[12];
+  /** Barometric (else geometric) altitude in feet, valid for kAltFeet. Kept
+   *  raw so the display can switch units without waiting for a fetch. */
+  int32_t alt_ft;
+  uint8_t alt_kind;
+};
+
+enum AltitudeKind : uint8_t {
+  kAltUnknown = 0,
+  kAltGround = 1,
+  kAltFeet = 2,
 };
 
 #if defined(ESP8266)

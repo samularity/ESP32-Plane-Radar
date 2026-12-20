@@ -45,8 +45,11 @@ float fetchRadiusKm();
 
 bool useMiles();
 bool showRunways();
+/** Aircraft tags show altitude in meters instead of feet. */
+bool altitudeMeters();
 /** WiFi portal checkbox: "T" = miles, otherwise km. */
 void saveMilesFromPortal(const char* checkbox_value);
+void saveAltitudeMetersFromPortal(const char* checkbox_value);
 /** Portal "range" field: ring-3 distance in km; snaps to the nearest preset. */
 void saveRangeFromPortal(const char* ring3_km_value);
 void saveRunwaysFromPortal(const char* checkbox_value);
